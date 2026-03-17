@@ -1,0 +1,44 @@
+{
+  "name": "repo-sentinel",
+  "version": "1.0.0",
+  "description": "AI-powered GitHub security vulnerability scanner with compressed knowledge base and commit-level reporting",
+  "type": "module",
+  "main": "src/webhook.js",
+  "scripts": {
+    "scan": "node src/scanner.js",
+    "start": "node src/webhook.js",
+    "dev": "nodemon src/webhook.js",
+    "build:frontend": "cd src/frontend && npm install && npm run build",
+    "test": "jest --experimental-vm-modules"
+  },
+  "keywords": [
+    "security",
+    "github",
+    "scanner",
+    "ai",
+    "vulnerability"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.78.0",
+    "@google/generative-ai": "^0.24.1",
+    "@octokit/rest": "^22.0.1",
+    "@octokit/webhooks": "^14.2.0",
+    "axios": "^1.13.6",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.3.1",
+    "helmet": "^8.1.0",
+    "mongoose": "^9.3.0",
+    "openai": "^6.29.0",
+    "p-limit": "^7.3.0",
+    "pino": "^10.3.1",
+    "pino-pretty": "^13.1.3",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "jest": "^30.3.0",
+    "nodemon": "^3.1.14"
+  }
+}
