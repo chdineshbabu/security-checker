@@ -178,7 +178,7 @@ export async function runFullSecurityScan(projectId, owner, repo, branch, token)
                 const result = await analyzeFileForSecurity(ai, file.path, content, language);
 
                 if (result.findings.length > 0) {
-                    allFindings.push(...result.findings);
+                    allFindings.push(...result.findings.map(f => ({ ...f, status: 'new' })));
                     logger.warn({ filePath: file.path, count: result.findings.length }, 'Vulnerabilities found!');
                 }
 
@@ -204,7 +204,11 @@ export async function runFullSecurityScan(projectId, owner, repo, branch, token)
         // 4. Save the scan result
         await ScanResult.findByIdAndUpdate(scanDoc._id, {
             findings: allFindings,
+            resolvedFindings: [],
             findingCount: allFindings.length,
+            newCount: allFindings.length,
+            pendingCount: 0,
+            resolvedCount: 0,
             highestSeverity,
             tokensUsed: totalTokens,
             filesScanned,

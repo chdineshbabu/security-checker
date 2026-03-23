@@ -4,13 +4,13 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { getCachedAnalysis, setCachedAnalysis, hashContent, routeModel, buildAnalysisContext } from './token-optimizer.js';
 import { getAIClient } from './utils/ai-client.js';
+import { getFileContent } from './utils/github.js';
 import { ScanResult } from '../models/ScanResult.js';
 import { config } from '../config/index.js';
 import { logger } from './utils/logger.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const systemPrompt = readFileSync(join(__dirname, '../prompts/system.md'), 'utf-8');
-// Concurrency limit moved inside analyzeCommit function
 
 const ANALYSIS_PROMPT = `Analyze the following code diff for security vulnerabilities.
 
@@ -131,6 +131,119 @@ export async function analyzeCommit(repoFullName, diffInfo, repoSnapshot, scanId
     }, 'Commit analysis complete');
 
     return { findings: allFindings, tokensUsed: totalTokens, cacheHits };
+}
+
+/**
+ * Token-efficient verification of previous findings against updated file content.
+ * Instead of re-scanning entire files (~2000 tokens each), sends a minimal
+ * verification prompt (~200 tokens) asking only "is this specific finding still present?"
+ *
+ * Findings are grouped by file to minimize API calls.
+ *
+ * @param {string} repoFullName   "owner/repo"
+ * @param {Array}  findings       previous findings to verify
+ * @param {Array}  changedFiles   changed files from diff [{ filename, patch, ... }]
+ * @param {string} token          GitHub token for fetching file content
+ * @param {string} scanId         ScanResult ID for progress tracking
+ * @returns {{ resolved: Array, stillPresent: Array, tokensUsed: number }}
+ */
+export async function verifyFindings(repoFullName, findings, changedFiles, token, scanId) {
+    const ai = getAIClient();
+    const resolved = [];
+    const stillPresent = [];
+    let tokensUsed = 0;
+
+    // Group findings by file path for batch verification
+    const byFile = new Map();
+    for (const f of findings) {
+        if (!byFile.has(f.filePath)) byFile.set(f.filePath, []);
+        byFile.get(f.filePath).push(f);
+    }
+
+    // Check each file's findings
+    for (const [filePath, fileFindings] of byFile) {
+        const changedFile = changedFiles.find(cf => cf.filename === filePath);
+
+        // If file was deleted, all its findings are resolved
+        if (changedFile?.status === 'removed') {
+            resolved.push(...fileFindings);
+            continue;
+        }
+
+        // Build a compact verification prompt — much cheaper than full scan
+        const findingSummaries = fileFindings.map((f, i) =>
+            `[${i}] ${f.type} in ${f.filePath}:${f.lineStart || '?'} — ${f.description?.slice(0, 120)}`
+        ).join('\n');
+
+        // Use the diff patch (already available, no extra API call)
+        const patch = changedFile?.patch || '';
+
+        const verifyPrompt = `You are verifying whether previously-found security issues are STILL PRESENT after code changes.
+
+Here is the diff for \`${filePath}\`:
+\`\`\`diff
+${patch.slice(0, 3000)}
+\`\`\`
+
+Previously found issues:
+${findingSummaries}
+
+For EACH issue, determine if it is still present or resolved based on the diff.
+Respond with ONLY a JSON array of objects:
+[{"index": 0, "resolved": true}, {"index": 1, "resolved": false}, ...]`;
+
+        try {
+            // Always use cheap triage model for verification
+            const response = await ai.chat({
+                model: config.ai.modelTriage,
+                systemPrompt: 'You are a security auditor verifying if previously found issues are fixed. Be precise. Respond only with JSON.',
+                userPrompt: verifyPrompt,
+                maxTokens: 500,
+            });
+
+            tokensUsed += (response.inputTokens || 0) + (response.outputTokens || 0);
+
+            let text = response.text.trim();
+            const firstBracket = text.indexOf('[');
+            const lastBracket = text.lastIndexOf(']');
+            if (firstBracket !== -1 && lastBracket !== -1) {
+                text = text.substring(firstBracket, lastBracket + 1);
+            }
+
+            const results = JSON.parse(text);
+
+            for (const result of results) {
+                const finding = fileFindings[result.index];
+                if (!finding) continue;
+
+                if (result.resolved) {
+                    resolved.push(finding);
+                } else {
+                    stillPresent.push(finding);
+                }
+            }
+
+            // Handle any findings not covered in the AI response (assume still present)
+            const coveredIndices = new Set(results.map(r => r.index));
+            for (let i = 0; i < fileFindings.length; i++) {
+                if (!coveredIndices.has(i)) {
+                    stillPresent.push(fileFindings[i]);
+                }
+            }
+
+        } catch (err) {
+            logger.warn({ filePath, error: err.message }, 'Verification failed for file — assuming findings still present');
+            stillPresent.push(...fileFindings);
+        }
+    }
+
+    logger.info({
+        resolved: resolved.length,
+        stillPresent: stillPresent.length,
+        tokensUsed,
+    }, 'Finding verification complete');
+
+    return { resolved, stillPresent, tokensUsed };
 }
 
 /**

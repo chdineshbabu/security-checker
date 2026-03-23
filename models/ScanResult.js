@@ -12,6 +12,8 @@ const FindingSchema = new mongoose.Schema({
     confidence: { type: String, enum: ['high', 'medium', 'low'] },
     cweId: String,   // e.g. 'CWE-89'
     cvssScore: Number,
+    // Issue lifecycle status
+    status: { type: String, enum: ['new', 'pending', 'resolved'], default: 'new' },
 }, { _id: false });
 
 const ScanResultSchema = new mongoose.Schema({
@@ -22,8 +24,12 @@ const ScanResultSchema = new mongoose.Schema({
     pushedBy: String,
     prNumber: Number,
 
-    findings: [FindingSchema],
+    findings: [FindingSchema],           // active issues (new + pending)
+    resolvedFindings: [FindingSchema],    // issues confirmed fixed in this scan
     findingCount: { type: Number, default: 0 },
+    newCount: { type: Number, default: 0 },
+    pendingCount: { type: Number, default: 0 },
+    resolvedCount: { type: Number, default: 0 },
     highestSeverity: { type: String, enum: ['critical', 'high', 'medium', 'low', 'info', 'none'] },
 
     // Performance metrics

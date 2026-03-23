@@ -24,6 +24,7 @@ function App() {
   // Findings State
   const [selectedScan, setSelectedScan] = useState(null);
   const [loadingFindings, setLoadingFindings] = useState(false);
+  const [findingFilter, setFindingFilter] = useState('all'); // 'all', 'new', 'pending', 'resolved'
 
   // Polling for active scans
   useEffect(() => {
@@ -216,6 +217,10 @@ function App() {
     const pageWidth = doc.internal.pageSize.width;
     let y = 0;
 
+    const newIssues = (scan.findings || []).filter(f => f.status === 'new');
+    const pendingIssues = (scan.findings || []).filter(f => f.status === 'pending');
+    const resolvedIssues = scan.resolvedFindings || [];
+
     const addFooter = (pageNum, totalPages) => {
       doc.setFontSize(9);
       doc.setTextColor(150, 150, 150);
@@ -225,11 +230,9 @@ function App() {
     };
 
     // ─── COVER PAGE ───
-    // Header Bar
     doc.setFillColor(13, 17, 23);
     doc.rect(0, 0, pageWidth, 60, 'F');
 
-    // Logo / Title
     doc.setFontSize(28);
     doc.setTextColor(88, 166, 255);
     doc.setFont(undefined, 'bold');
@@ -242,17 +245,13 @@ function App() {
 
     y = 80;
 
-    // Report Title
     doc.setFontSize(22);
-    doc.setTextColor(240, 246, 252);
     doc.setFillColor(33, 38, 45);
     doc.rect(margin, y - 10, pageWidth - (margin * 2), 20, 'F');
     doc.setTextColor(88, 166, 255);
     doc.text('SECURITY AUDIT REPORT', margin + 5, y + 3);
-
     y += 25;
 
-    // Infrastructure Metadata
     doc.setFontSize(10);
     doc.setTextColor(30, 30, 30);
     doc.setFont(undefined, 'bold');
@@ -267,7 +266,7 @@ function App() {
       ['Default Branch:', selectedProject?.defaultBranch || 'main'],
       ['Target Commit:', scan.commitSha || 'N/A'],
       ['Scan Date:', new Date(scan.createdAt).toLocaleString()],
-      ['Build Version:', '2.4.0-pro'],
+      ['Build Version:', '2.5.0-pro'],
     ];
 
     doc.setFont(undefined, 'normal');
@@ -280,7 +279,6 @@ function App() {
       doc.setFont(undefined, 'normal');
       y += 8;
     });
-
     y += 10;
 
     // ─── RISK SUMMARY ───
@@ -298,93 +296,98 @@ function App() {
     doc.text(splitSummary, margin, y);
     y += (splitSummary.length * 6) + 10;
 
-    // Finding Stats Matrix
-    const getSevCount = (s) => scan.findings?.filter(f => f.severity === s).length || 0;
-    const stats = [
+    // Status summary boxes (New / Pending / Resolved)
+    const statusStats = [
+      { label: 'NEW', count: newIssues.length, color: [248, 81, 73], bg: [255, 235, 235] },
+      { label: 'PENDING', count: pendingIssues.length, color: [210, 153, 34], bg: [255, 250, 230] },
+      { label: 'RESOLVED', count: resolvedIssues.length, color: [35, 134, 54], bg: [240, 255, 240] },
+    ];
+
+    let statX = margin;
+    const statWidth = (pageWidth - (margin * 2) - 10) / 3;
+    statusStats.forEach(s => {
+      doc.setFillColor(s.bg[0], s.bg[1], s.bg[2]);
+      doc.setDrawColor(s.color[0], s.color[1], s.color[2]);
+      doc.rect(statX, y, statWidth, 25, 'FD');
+      doc.setFontSize(8);
+      doc.setFont(undefined, 'bold');
+      doc.setTextColor(s.color[0], s.color[1], s.color[2]);
+      doc.text(s.label, statX + (statWidth / 2), y + 7, { align: 'center' });
+      doc.setFontSize(14);
+      doc.text(s.count.toString(), statX + (statWidth / 2), y + 18, { align: 'center' });
+      statX += statWidth + 5;
+    });
+    y += 35;
+
+    // Severity breakdown row
+    const getSevCount = (s) => (scan.findings || []).filter(f => f.severity === s).length;
+    const sevStats = [
       { label: 'CRITICAL', count: getSevCount('critical'), color: [248, 81, 73], bg: [255, 235, 235] },
       { label: 'HIGH', count: getSevCount('high'), color: [210, 153, 34], bg: [255, 250, 230] },
       { label: 'MEDIUM', count: getSevCount('medium'), color: [240, 136, 62], bg: [255, 245, 235] },
       { label: 'LOW', count: getSevCount('low'), color: [35, 134, 54], bg: [240, 255, 240] },
     ];
-
-    let statX = margin;
-    const statWidth = (pageWidth - (margin * 2) - 15) / 4;
-    stats.forEach(s => {
+    statX = margin;
+    const sevWidth = (pageWidth - (margin * 2) - 15) / 4;
+    sevStats.forEach(s => {
       doc.setFillColor(s.bg[0], s.bg[1], s.bg[2]);
       doc.setDrawColor(s.color[0], s.color[1], s.color[2]);
-      doc.rect(statX, y, statWidth, 25, 'FD');
-
-      doc.setFontSize(8);
+      doc.rect(statX, y, sevWidth, 20, 'FD');
+      doc.setFontSize(7);
       doc.setFont(undefined, 'bold');
       doc.setTextColor(s.color[0], s.color[1], s.color[2]);
-      doc.text(s.label, statX + (statWidth / 2), y + 7, { align: 'center' });
+      doc.text(s.label, statX + (sevWidth / 2), y + 6, { align: 'center' });
+      doc.setFontSize(12);
+      doc.text(s.count.toString(), statX + (sevWidth / 2), y + 15, { align: 'center' });
+      statX += sevWidth + 5;
+    });
+    y += 30;
+
+    // ─── RENDER FINDINGS SECTION ───
+    const renderFindingsSection = (title, items, sectionColor) => {
+      if (items.length === 0) return;
+      if (y > 220) { doc.addPage(); y = 30; }
 
       doc.setFontSize(14);
-      doc.text(s.count.toString(), statX + (statWidth / 2), y + 18, { align: 'center' });
-      statX += statWidth + 5;
-    });
+      doc.setTextColor(sectionColor[0], sectionColor[1], sectionColor[2]);
+      doc.setFont(undefined, 'bold');
+      doc.text(title, margin, y);
+      y += 10;
 
-    y += 40;
-
-    // ─── FINDINGS ───
-    if (y > 220) { doc.addPage(); y = 30; }
-
-    doc.setFontSize(16);
-    doc.setTextColor(0, 0, 0);
-    doc.setFont(undefined, 'bold');
-    doc.text('2. Vulnerability Details', margin, y);
-    y += 12;
-
-    if (!scan.findings || scan.findings.length === 0) {
-      doc.setFontSize(11);
-      doc.setFont(undefined, 'normal');
-      doc.setTextColor(35, 134, 54);
-      doc.text('✅ No security issues were identified in this audit. The system remains protected.', margin, y);
-    } else {
-      scan.findings.forEach((f, i) => {
-        const title = f.type || f.category || 'Security Finding';
+      items.forEach((f) => {
+        const titleText = f.type || f.category || 'Security Finding';
         const description = f.description || 'No description available.';
         const recommendation = f.recommendation || 'No recommendation available.';
 
         const descLines = doc.splitTextToSize(`Description: ${description}`, pageWidth - (margin * 2) - 15);
         const recLines = doc.splitTextToSize(`Recommendation: ${recommendation}`, pageWidth - (margin * 2) - 15);
-
         const cardHeight = 35 + (descLines.length * 5) + (recLines.length * 5) + 5;
 
-        if (y + cardHeight > 275) {
-          doc.addPage();
-          y = 30;
-        }
+        if (y + cardHeight > 275) { doc.addPage(); y = 30; }
 
-        const sev = stats.find(s => s.label === (f.severity || 'low').toUpperCase()) || stats[3];
+        const sev = sevStats.find(s => s.label === (f.severity || 'low').toUpperCase()) || sevStats[3];
 
-        // Card Border & Background
         doc.setDrawColor(230, 230, 235);
         doc.setFillColor(254, 254, 255);
         doc.rect(margin, y, pageWidth - (margin * 2), cardHeight - 5, 'FD');
 
-        // Severity Side Stripe
         doc.setFillColor(sev.color[0], sev.color[1], sev.color[2]);
         doc.rect(margin, y, 3, cardHeight - 5, 'F');
 
-        // Severity Label
         doc.setFontSize(8);
         doc.setFont(undefined, 'bold');
         doc.setTextColor(sev.color[0], sev.color[1], sev.color[2]);
         doc.text(sev.label, margin + 8, y + 8);
 
-        // Finding Title
         doc.setFontSize(11);
         doc.setTextColor(0, 0, 0);
-        doc.text(title, margin + 40, y + 8);
+        doc.text(titleText, margin + 40, y + 8);
 
-        // Location Info
         doc.setFontSize(9);
         doc.setFont(undefined, 'italic');
         doc.setTextColor(88, 166, 255);
         doc.text(`FILE: ${f.filePath}${f.lineStart ? ` (L${f.lineStart}-L${f.lineEnd})` : ''}`, margin + 8, y + 16);
 
-        // Details
         doc.setFont(undefined, 'normal');
         doc.setTextColor(60, 60, 60);
         doc.setFontSize(9);
@@ -396,9 +399,27 @@ function App() {
 
         y += cardHeight;
       });
+    };
+
+    // Section 2: New Issues
+    if (y > 220) { doc.addPage(); y = 30; }
+    doc.setFontSize(16);
+    doc.setTextColor(0, 0, 0);
+    doc.setFont(undefined, 'bold');
+    doc.text('2. Vulnerability Details', margin, y);
+    y += 12;
+
+    if (newIssues.length === 0 && pendingIssues.length === 0 && resolvedIssues.length === 0) {
+      doc.setFontSize(11);
+      doc.setFont(undefined, 'normal');
+      doc.setTextColor(35, 134, 54);
+      doc.text('No security issues were identified in this audit. The system remains protected.', margin, y);
+    } else {
+      renderFindingsSection('New Issues', newIssues, [248, 81, 73]);
+      renderFindingsSection('Pending Issues (Unresolved)', pendingIssues, [210, 153, 34]);
+      renderFindingsSection('Resolved Issues', resolvedIssues, [35, 134, 54]);
     }
 
-    // Add footers on every page
     const totalPages = doc.internal.getNumberOfPages();
     for (let i = 1; i <= totalPages; i++) {
       doc.setPage(i);
@@ -614,9 +635,18 @@ function App() {
                         </div>
 
                         <div className="scan-results">
-                          <span className={`severity-indicator ${scan.highestSeverity || 'none'}`}>
-                            {scan.status === 'failed' ? 'Failed' : `${scan.findingCount} Issues`}
-                          </span>
+                          {scan.status === 'failed' ? (
+                            <span className="severity-indicator none">Failed</span>
+                          ) : scan.status === 'running' ? (
+                            <span className="severity-indicator none">Running...</span>
+                          ) : (
+                            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                              {(scan.newCount || 0) > 0 && <span style={{ color: '#f85149', fontWeight: 600, fontSize: '0.85rem' }}>🆕 {scan.newCount}</span>}
+                              {(scan.pendingCount || 0) > 0 && <span style={{ color: '#d29922', fontWeight: 600, fontSize: '0.85rem' }}>⚠️ {scan.pendingCount}</span>}
+                              {(scan.resolvedCount || 0) > 0 && <span style={{ color: '#238636', fontWeight: 600, fontSize: '0.85rem' }}>✅ {scan.resolvedCount}</span>}
+                              {scan.findingCount === 0 && (scan.resolvedCount || 0) === 0 && <span style={{ color: '#238636', fontWeight: 600, fontSize: '0.85rem' }}>✅ Clean</span>}
+                            </div>
+                          )}
                           <button className="btn-secondary" onClick={() => fetchScanFindings(scan._id)} style={{ padding: '0.6rem 1.25rem' }}>
                             View Issues
                           </button>
@@ -651,12 +681,16 @@ function App() {
 
                     <div className="scan-summary-bar">
                       <div className="summary-card">
-                        <label>Findings</label>
-                        <div className="value">{selectedScan.findingCount}</div>
+                        <label>🆕 New</label>
+                        <div className="value" style={{ color: '#f85149' }}>{selectedScan.newCount || 0}</div>
                       </div>
                       <div className="summary-card">
-                        <label>Status</label>
-                        <div className="value" style={{ fontSize: '1.5rem', textTransform: 'capitalize' }}>{selectedScan.status}</div>
+                        <label>⚠️ Pending</label>
+                        <div className="value" style={{ color: '#d29922' }}>{selectedScan.pendingCount || 0}</div>
+                      </div>
+                      <div className="summary-card">
+                        <label>✅ Resolved</label>
+                        <div className="value" style={{ color: '#238636' }}>{selectedScan.resolvedCount || 0}</div>
                       </div>
                       <div className="summary-card">
                         <label>Scan Time</label>
@@ -664,20 +698,83 @@ function App() {
                       </div>
                     </div>
 
-                    {!selectedScan.findings || selectedScan.findings.length === 0 ? (
-                      <div className="empty-state">No issues found.</div>
-                    ) : (
-                      <div className="findings-grid">
-                        {selectedScan.findings.map((f, i) => (
-                          <div key={i} className={`finding-card ${f.severity}`}>
-                            <span className={`severity-tag ${f.severity}`}>{f.severity.toUpperCase()}</span>
-                            <h4 className="finding-title">{f.type || f.category}</h4>
-                            <code className="file-link">{f.filePath}</code>
-                            <p className="finding-desc">{f.description}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {/* Filter Tabs */}
+                    <div className="finding-filter-tabs" style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
+                      {['all', 'new', 'pending', 'resolved'].map(tab => (
+                        <button
+                          key={tab}
+                          className={`btn-secondary ${findingFilter === tab ? 'active-tab' : ''}`}
+                          onClick={() => setFindingFilter(tab)}
+                          style={{
+                            padding: '0.5rem 1.25rem',
+                            textTransform: 'capitalize',
+                            ...(findingFilter === tab ? {
+                              background: tab === 'new' ? 'rgba(248,81,73,0.15)' :
+                                tab === 'pending' ? 'rgba(210,153,34,0.15)' :
+                                tab === 'resolved' ? 'rgba(35,134,54,0.15)' : 'rgba(88,166,255,0.15)',
+                              borderColor: tab === 'new' ? '#f85149' :
+                                tab === 'pending' ? '#d29922' :
+                                tab === 'resolved' ? '#238636' : 'var(--accent)',
+                              color: tab === 'new' ? '#f85149' :
+                                tab === 'pending' ? '#d29922' :
+                                tab === 'resolved' ? '#238636' : 'var(--accent)',
+                            } : {}),
+                          }}
+                        >
+                          {tab === 'all' ? `All (${selectedScan.findingCount + (selectedScan.resolvedCount || 0)})` :
+                           tab === 'new' ? `🆕 New (${selectedScan.newCount || 0})` :
+                           tab === 'pending' ? `⚠️ Pending (${selectedScan.pendingCount || 0})` :
+                           `✅ Resolved (${selectedScan.resolvedCount || 0})`}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const activeFindings = selectedScan.findings || [];
+                      const resolvedFindings = selectedScan.resolvedFindings || [];
+                      let displayFindings;
+
+                      if (findingFilter === 'all') {
+                        displayFindings = [...activeFindings, ...resolvedFindings.map(f => ({ ...f, status: 'resolved' }))];
+                      } else if (findingFilter === 'resolved') {
+                        displayFindings = resolvedFindings.map(f => ({ ...f, status: 'resolved' }));
+                      } else {
+                        displayFindings = activeFindings.filter(f => f.status === findingFilter);
+                      }
+
+                      if (displayFindings.length === 0) {
+                        return <div className="empty-state">No {findingFilter === 'all' ? '' : findingFilter} issues found.</div>;
+                      }
+
+                      return (
+                        <div className="findings-grid">
+                          {displayFindings.map((f, i) => (
+                            <div key={i} className={`finding-card ${f.status === 'resolved' ? 'resolved' : f.severity}`} style={{
+                              ...(f.status === 'resolved' ? { opacity: 0.7, borderLeftColor: '#238636' } : {}),
+                            }}>
+                              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+                                <span className={`severity-tag ${f.severity}`}>{(f.severity || 'info').toUpperCase()}</span>
+                                <span style={{
+                                  fontSize: '0.7rem',
+                                  padding: '0.15rem 0.5rem',
+                                  borderRadius: '4px',
+                                  fontWeight: 600,
+                                  background: f.status === 'new' ? 'rgba(248,81,73,0.15)' :
+                                    f.status === 'resolved' ? 'rgba(35,134,54,0.15)' : 'rgba(210,153,34,0.15)',
+                                  color: f.status === 'new' ? '#f85149' :
+                                    f.status === 'resolved' ? '#238636' : '#d29922',
+                                }}>
+                                  {f.status === 'new' ? '🆕 NEW' : f.status === 'resolved' ? '✅ RESOLVED' : '⚠️ PENDING'}
+                                </span>
+                              </div>
+                              <h4 className="finding-title" style={f.status === 'resolved' ? { textDecoration: 'line-through' } : {}}>{f.type || f.category}</h4>
+                              <code className="file-link">{f.filePath}</code>
+                              <p className="finding-desc">{f.description}</p>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
