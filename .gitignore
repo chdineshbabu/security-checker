@@ -2,6 +2,8 @@ node_modules/
 .env
 .DS_Store
 *.log
+security-report-*.pdf
+src/frontend/dist/
 dist/
 coverage/
 .nyc_output/
